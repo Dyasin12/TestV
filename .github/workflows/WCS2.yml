@@ -31,15 +31,22 @@ jobs:
           Write-Host "Installing AnyDesk Silently..."
           Start-Process -FilePath "C:\AnyDesk.exe" -ArgumentList "--install","C:\AnyDesk","--start-with-win","--silent" -Wait
           
-          # توقف ۱۰ ثانیه‌ای برای اطمینان از استارت شدن سرویس AnyDesk
-          Start-Sleep -Seconds 10
+          Write-Host "Waiting for AnyDesk service to initialize..."
+          Start-Sleep -Seconds 20
           
           Write-Host "Setting Unattended Password..."
-          # دقت کنید: فاصله قبل از علامت | حذف شده تا رمز عبور بدون اسپیس اضافی ثبت شود
           cmd.exe /c "echo P@ssw0rd1qazXSW@#| C:\AnyDesk\AnyDesk.exe --set-password"
           
           Write-Host "Getting AnyDesk ID..."
-          $AnyDeskID = & "C:\AnyDesk\AnyDesk.exe" --get-id
+          $AnyDeskID = ""
+          $Attempt = 0
+          
+          # بررسی مکرر تا زمان ساخته شدن ID (حداکثر یک دقیقه)
+          while ([string]::IsNullOrWhiteSpace($AnyDeskID) -and $Attempt -lt 12) {
+              Start-Sleep -Seconds 5
+              $AnyDeskID = & "C:\AnyDesk\AnyDesk.exe" --get-id
+              $Attempt++
+          }
           
           Write-Host "==================================================" -ForegroundColor Green
           Write-Host "  >>> ANYDESK IS READY! <<<" -ForegroundColor Cyan
@@ -54,7 +61,8 @@ jobs:
           Expand-Archive -Path "C:\steamcmd.zip" -DestinationPath "C:\steamcmd"
           
           Write-Host "Downloading CS2 Server Data..."
-          C:\steamcmd\steamcmd.exe +login anonymous +force_install_dir C:\cs2server +app_update 730 +quit
+          # رفع خطای استیم با انتقال force_install_dir به قبل از login
+          C:\steamcmd\steamcmd.exe +force_install_dir C:\cs2server +login anonymous +app_update 730 +quit
 
       - name: 4. Configure Windows Firewall
         run: |
@@ -83,6 +91,7 @@ jobs:
           Write-Host "Starting CS2 Dedicated Server..."
           Start-Process -FilePath "C:\cs2server\game\bin\win64\cs2.exe" -ArgumentList "-dedicated +map de_dust2 +sv_setsteamaccount $Env:GSLT_TOKEN" -WindowStyle Hidden
           
+          # حلقه نگه‌دارنده برای جلوگیری از بسته شدن زودهنگام سرور
           for ($i = 1; $i -le 360; $i++) {
             Start-Sleep -Seconds 60
             Write-Host "[$i/360] Server running. IP is visible in Playit Dashboard."
