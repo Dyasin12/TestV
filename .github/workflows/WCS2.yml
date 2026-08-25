@@ -1,0 +1,89 @@
+name: Windows Cloud CS2 + Playit + AnyDesk
+
+on:
+  workflow_dispatch:
+    inputs:
+      gslt_token:
+        description: 'Steam GSLT Token (شناسه سرور)'
+        required: true
+        default: 'توکن_خود_را_اینجا_وارد_کنید'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: 1. Setup Windows Environment
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -Value 0
+          $Password = ConvertTo-SecureString "P@ssw0rd1qazXSW@#" -AsPlainText -Force
+          New-LocalUser -Name "NvDAdmin" -Password $Password -PasswordNeverExpires -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Administrators" -Member "NvDAdmin" -ErrorAction SilentlyContinue
+
+      - name: 2. Install & Configure AnyDesk (Unattended Access)
+        run: |
+          Write-Host "Downloading AnyDesk..."
+          Invoke-WebRequest -Uri "https://download.anydesk.com/AnyDesk.exe" -OutFile "C:\AnyDesk.exe"
+          
+          Write-Host "Installing AnyDesk Silently..."
+          Start-Process -FilePath "C:\AnyDesk.exe" -ArgumentList "--install","C:\AnyDesk","--start-with-win","--silent" -Wait
+          
+          # توقف ۱۰ ثانیه‌ای برای اطمینان از استارت شدن سرویس AnyDesk
+          Start-Sleep -Seconds 10
+          
+          Write-Host "Setting Unattended Password..."
+          # دقت کنید: فاصله قبل از علامت | حذف شده تا رمز عبور بدون اسپیس اضافی ثبت شود
+          cmd.exe /c "echo P@ssw0rd1qazXSW@#| C:\AnyDesk\AnyDesk.exe --set-password"
+          
+          Write-Host "Getting AnyDesk ID..."
+          $AnyDeskID = & "C:\AnyDesk\AnyDesk.exe" --get-id
+          
+          Write-Host "==================================================" -ForegroundColor Green
+          Write-Host "  >>> ANYDESK IS READY! <<<" -ForegroundColor Cyan
+          Write-Host "  AnyDesk ID : $AnyDeskID" -ForegroundColor Yellow
+          Write-Host "  Password   : P@ssw0rd1qazXSW@#" -ForegroundColor Yellow
+          Write-Host "==================================================" -ForegroundColor Green
+
+      - name: 3. Install SteamCMD & Download CS2 (~35GB)
+        run: |
+          Write-Host "Downloading SteamCMD..."
+          Invoke-WebRequest -Uri "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip" -OutFile "C:\steamcmd.zip"
+          Expand-Archive -Path "C:\steamcmd.zip" -DestinationPath "C:\steamcmd"
+          
+          Write-Host "Downloading CS2 Server Data..."
+          C:\steamcmd\steamcmd.exe +login anonymous +force_install_dir C:\cs2server +app_update 730 +quit
+
+      - name: 4. Configure Windows Firewall
+        run: |
+          New-NetFirewallRule -DisplayName "CS2 Server UDP" -Direction Inbound -LocalPort 27015 -Protocol UDP -Action Allow
+          New-NetFirewallRule -DisplayName "CS2 Server TCP" -Direction Inbound -LocalPort 27015 -Protocol TCP -Action Allow
+
+      - name: 5. Download & Run Playit.gg
+        env:
+          PLAYIT_SECRET: ${{ secrets.PLAYIT_SECRET }}
+        run: |
+          Write-Host "Downloading Playit Windows Agent..."
+          Invoke-WebRequest -Uri "https://github.com/playit-cloud/playit-agent/releases/latest/download/playit-windows-x86_64.exe" -OutFile "C:\playit.exe"
+          
+          Write-Host "Starting Playit Tunnel in background..."
+          Start-Process -FilePath "C:\playit.exe" -ArgumentList "--secret $Env:PLAYIT_SECRET" -WindowStyle Hidden
+          
+          Write-Host "==================================================" -ForegroundColor Green
+          Write-Host "  >>> PLAYIT TUNNEL IS ACTIVE! <<<" -ForegroundColor Cyan
+          Write-Host "  Check your Playit.gg Dashboard for the Public IP." -ForegroundColor Yellow
+          Write-Host "==================================================" -ForegroundColor Green
+
+      - name: 6. Launch CS2 Server & Keep Alive
+        env:
+          GSLT_TOKEN: ${{ github.event.inputs.gslt_token }}
+        run: |
+          Write-Host "Starting CS2 Dedicated Server..."
+          Start-Process -FilePath "C:\cs2server\game\bin\win64\cs2.exe" -ArgumentList "-dedicated +map de_dust2 +sv_setsteamaccount $Env:GSLT_TOKEN" -WindowStyle Hidden
+          
+          for ($i = 1; $i -le 360; $i++) {
+            Start-Sleep -Seconds 60
+            Write-Host "[$i/360] Server running. IP is visible in Playit Dashboard."
+          }
